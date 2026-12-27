@@ -51,15 +51,19 @@ export WINEDLLOVERRIDES="dinput8=n,b;d3d11=n;dxgi=n;d3d10core=n;d3d9=n;d3dcompil
 
 cd "$GAME_DIR"
 
-# Exclude CPU core 0 (prevents Hot Pursuit Remastered Intel core-0 microstutter/crashes)
-MAX_CPU=$(( $(nproc) - 1 ))
-CPU_MASK="1-${MAX_CPU}"
+# Exclude CPU core 0 on multi-core CPUs (prevents Hot Pursuit Remastered Intel core-0 microstutter/crashes)
+NPROC="$(nproc)"
+if (( NPROC > 1 )); then
+    TASKSET_CMD=(taskset -c "1-$(( NPROC - 1 ))")
+else
+    TASKSET_CMD=()
+fi
 
 run_game() {
     if command -v gamemoderun >/dev/null 2>&1 && [[ -f /usr/lib/x86_64-linux-gnu/libgamemodeauto.so.0 ]]; then
-        LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" gamemoderun taskset -c "$CPU_MASK" "$WINE_BIN" "$GAME_EXE"
+        LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" gamemoderun "${TASKSET_CMD[@]}" "$WINE_BIN" "$GAME_EXE"
     else
-        taskset -c "$CPU_MASK" "$WINE_BIN" "$GAME_EXE"
+        "${TASKSET_CMD[@]}" "$WINE_BIN" "$GAME_EXE"
     fi
 }
 

@@ -40,7 +40,7 @@ fi
 for cmd in curl tar vulkaninfo python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "[ERROR] Missing required command: $cmd"
-        echo "Install with: sudo apt install curl xz-utils vulkan-tools gamemode lutris"
+        echo "Install with: sudo apt install curl xz-utils p7zip-full cabextract vulkan-tools gamemode lutris"
         exit 1
     fi
 done
@@ -48,17 +48,17 @@ done
 # 1. Install Wine 10.20 Staging-TKG into Lutris Wine runners (required: Wine 8/9 lack
 #    modern syscall/VM patches and Wine 11 breaks ntdll loader_section compatibility)
 if [[ ! -x "$WINE_BIN" ]]; then
-    echo "[1/6] Downloading $WINE_RUNNER_NAME (~72 MB)..."
+    echo "[1/7] Downloading $WINE_RUNNER_NAME (~72 MB)..."
     mkdir -p "$LUTRIS_WINE_DIR"
     curl -L --fail --progress-bar "$WINE_RUNNER_URL" -o "/tmp/$WINE_RUNNER_NAME.tar.xz"
     tar -xf "/tmp/$WINE_RUNNER_NAME.tar.xz" -C "$LUTRIS_WINE_DIR/"
     rm -f "/tmp/$WINE_RUNNER_NAME.tar.xz"
 else
-    echo "[1/6] $WINE_RUNNER_NAME already installed."
+    echo "[1/7] $WINE_RUNNER_NAME already installed."
 fi
 
 # 2. Initialize isolated 64-bit Wine prefix
-echo "[2/6] Initializing isolated 64-bit Wine prefix at: $PREFIX"
+echo "[2/7] Initializing isolated 64-bit Wine prefix at: $PREFIX"
 mkdir -p "$PREFIX"
 WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
     "$WINE_BIN" wineboot -u
@@ -67,7 +67,7 @@ WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
 # 3. Install bundled VC++ 2015 x64 + native d3dcompiler_42.dll
 VCREDIST="$GAME_DIR/__Installer/vc2015/vc_redist.x64.exe"
 if [[ -f "$VCREDIST" ]]; then
-    echo "[3/6] Installing Visual C++ 2015 x64 redistributable & DirectX compiler..."
+    echo "[3/7] Installing Visual C++ 2015 x64 redistributable & DirectX compiler..."
     WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" "$VCREDIST" /install /quiet /norestart || true
     WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
 fi
@@ -88,7 +88,7 @@ fi
 # 4. Install DXVK into the 64-bit prefix
 DXVK_DIR="$HOME/.local/share/lutris/runtime/dxvk/$DXVK_VERSION"
 if [[ -d "$DXVK_DIR/x64" ]]; then
-    echo "[4/6] Installing DXVK $DXVK_VERSION into prefix..."
+    echo "[4/7] Installing DXVK $DXVK_VERSION into prefix..."
     for dll_path in "$DXVK_DIR/x64/"*.dll; do
         dst="$PREFIX/drive_c/windows/system32/$(basename "$dll_path")"
         [[ "$dll_path" -ef "$dst" ]] || cp -f "$dll_path" "$dst"
@@ -109,13 +109,18 @@ if [[ -d "$DXVK_DIR/x64" ]]; then
     done
     WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
 else
-    echo "[4/6] Warning: Lutris DXVK $DXVK_VERSION not found at $DXVK_DIR."
+    echo "[4/7] Warning: Lutris DXVK $DXVK_VERSION not found at $DXVK_DIR."
 fi
 
 cp -f "$REPO_DIR/configs/dxvk-iris-xe.conf" "$PREFIX/dxvk.conf"
 
 # 5. Register game in Lutris (coexists cleanly with existing Lutris games like NFSMW)
-echo "[5/6] Configuring Lutris entry ($LUTRIS_SLUG)..."
+echo "[5/7] Configuring Lutris entry ($LUTRIS_SLUG)..."
+NPROC="$(nproc)"
+PREFIX_CMD_LINE=""
+if (( NPROC > 1 )); then
+    PREFIX_CMD_LINE="  prefix_command: taskset -c 1-$(( NPROC - 1 ))"
+fi
 mkdir -p "$HOME/.config/lutris/games"
 cat > "$HOME/.config/lutris/games/$LUTRIS_SLUG.yml" <<EOF
 game:
@@ -132,6 +137,7 @@ system:
     WINEFSYNC: '1'
   gamemode: true
   locale: ''
+$PREFIX_CMD_LINE
 wine:
   dxvk: true
   dxvk_version: $DXVK_VERSION
@@ -181,15 +187,49 @@ else:
 PYEOF
 fi
 
-# 6. Install DualDrive ASI, launcher, tuner, 256x256 icon, and Desktop + App Menu .desktop entries
-echo "[6/6] Installing DualDrive ASI, launcher, tuner, icon, and Desktop shortcut..."
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps" "$GAME_DIR/scripts"
-if [[ -f "$REPO_DIR/mods/NFSHPR_DualDrive.asi" ]]; then
-    cp -f "$REPO_DIR/mods/NFSHPR_DualDrive.asi" "$GAME_DIR/scripts/"
+# 6. Install Ultimate ASI Loader + Single Race (132 cars) + DualDrive ASI
+echo "[6/7] Installing ASI Loader, Single Race unlocker, and DualDrive (Arrows+WASD)..."
+mkdir -p "$GAME_DIR/scripts" "$GAME_DIR/update"
+if [[ ! -f "$GAME_DIR/dinput8.dll" || ! -f "$GAME_DIR/scripts/NFSHPR_SingleRace.asi" ]]; then
+    P7Z=""
+    if command -v 7z >/dev/null 2>&1; then
+        P7Z="7z"
+    elif [[ -x "$HOME/.local/share/lutris/runtime/p7zip/7z" ]]; then
+        P7Z="$HOME/.local/share/lutris/runtime/p7zip/7z"
+    fi
+    if [[ -n "$P7Z" ]]; then
+        SR_URL="https://github.com/HungryManticore/NFSHPR-Single-Race/releases/download/1.14/single.race.hpr.7z"
+        echo "      Downloading NFSHPR-Single-Race v1.14 + Ultimate ASI Loader..."
+        mkdir -p /tmp/nfshpr-sr-install
+        curl -L --fail --progress-bar "$SR_URL" -o /tmp/nfshpr-sr-install/sr.7z
+        "$P7Z" x -y -o/tmp/nfshpr-sr-install/out /tmp/nfshpr-sr-install/sr.7z >/dev/null
+        cp -f /tmp/nfshpr-sr-install/out/dinput8.dll /tmp/nfshpr-sr-install/out/dinput8.ini "$GAME_DIR/"
+        cp -rf /tmp/nfshpr-sr-install/out/scripts/* "$GAME_DIR/scripts/"
+        cp -rf /tmp/nfshpr-sr-install/out/update/* "$GAME_DIR/update/"
+        rm -rf /tmp/nfshpr-sr-install
+    else
+        echo "      [WARN] 7z not found; install p7zip-full to auto-fetch Single Race + dinput8.dll."
+    fi
 fi
+
+if command -v gcc >/dev/null 2>&1 && command -v ld >/dev/null 2>&1; then
+    python3 "$REPO_DIR/mods/build_dualdrive.py" "$REPO_DIR/mods/dualdrive.c" "$REPO_DIR/mods/NFSHPR_DualDrive.asi"
+fi
+if [[ -f "$REPO_DIR/mods/NFSHPR_DualDrive.asi" ]]; then
+    rm -f "$GAME_DIR/scripts/NFSHPR_DualDrive.asi"
+    cp "$REPO_DIR/mods/NFSHPR_DualDrive.asi" "$GAME_DIR/scripts/NFSHPR_DualDrive.asi"
+fi
+
+# 7. Install launcher, tuner, 256x256 icon, Desktop shortcut, and apply default tweaks
+echo "[7/7] Installing launcher, tuner, Desktop icon, and applying default tweaks..."
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
 chmod +x "$REPO_DIR/scripts/nfshpr-launch" "$REPO_DIR/mods/nfshpr_tuner.py"
 ln -sf "$REPO_DIR/scripts/nfshpr-launch" "$HOME/.local/bin/nfshpr-launch"
 ln -sf "$REPO_DIR/mods/nfshpr_tuner.py" "$HOME/.local/bin/nfshpr-tuner"
+
+python3 "$REPO_DIR/mods/nfshpr_tuner.py" \
+    --game-dir "$GAME_DIR" --prefix "$PREFIX" \
+    --skip-intros --controls dual --graphics iris-sharp --gameplay arcade-plus --inspect
 
 ICON_DST="$HOME/.local/share/icons/hicolor/256x256/apps/nfs-hot-pursuit-remastered.png"
 if [[ -f "$REPO_DIR/assets/nfs-hot-pursuit-remastered.png" ]]; then
