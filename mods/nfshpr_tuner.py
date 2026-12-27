@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import struct
+import zlib
 
 DEFAULT_GAME_DIR = os.path.expanduser(
     "~/Downloads/Need-for-Speed-Hot-Pursuit-Remastered/Need for Speed Hot Pursuit Remastered"
@@ -344,41 +345,314 @@ def update_ini_kv(text: str, key: str, val: str) -> str:
     return re.sub(rf"(?m)^({re.escape(key)}\s*=).*$", rf"\g<1>{val}", text)
 
 
+class Bnd2Bundle:
+    """Minimal reader/writer for Criterion bnd2 v3 bundles (supports both uncompressed 0x8 and zlib 0x2f)."""
+
+    def __init__(self, raw: bytes):
+        self.raw = raw
+        assert raw[:4] == b"bnd2", "Not a bnd2 bundle"
+        self.ver, self.plat, self.dbg, self.cnt, self.eoff = struct.unpack_from("<IIIII", raw, 4)
+        self.offs = list(struct.unpack_from("<4I", raw, 0x18))
+        self.flags = struct.unpack_from("<I", raw, 0x28)[0]
+        assert self.offs[1] == self.offs[2] == self.offs[3] == self.dbg, "Multi-block bnd2 not supported"
+        self.compressed = bool(self.flags & 1)
+        self.ents = []
+        for i in range(self.cnt):
+            b = self.eoff + i * 0x50
+            e = bytearray(raw[b : b + 0x50])
+            us0 = struct.unpack_from("<I", e, 0x10)[0]
+            ds0 = struct.unpack_from("<I", e, 0x20)[0]
+            do0 = struct.unpack_from("<I", e, 0x30)[0]
+            disk_sz = ds0 & 0x0FFFFFFF
+            raw_chunk = raw[self.offs[0] + do0 : self.offs[0] + do0 + disk_sz]
+            data = bytearray(zlib.decompress(raw_chunk)) if (self.compressed and disk_sz > 0) else bytearray(raw_chunk)
+            self.ents.append({
+                "e": e,
+                "rid": struct.unpack_from("<Q", e, 0)[0],
+                "tid": struct.unpack_from("<I", e, 0x44)[0],
+                "data": data,
+                "raw_chunk": raw_chunk,
+                "dirty": False,
+                "do": do0,
+                "us0": us0,
+            })
+        self.tail = raw[self.dbg :]
+
+    def build(self) -> bytes:
+        order = sorted(self.ents, key=lambda x: x["do"])
+        blk = bytearray()
+        for x in order:
+            al = 1 << ((struct.unpack_from("<I", x["e"], 0x10)[0]) >> 28)
+            if not self.compressed:
+                while len(blk) % al:
+                    blk.append(0)
+            else:
+                # Compressed entries are 16-byte aligned in stock bnd2
+                while len(blk) % 16:
+                    blk.append(0)
+            new_do = len(blk)
+            uncomp_len = len(x["data"])
+            if self.compressed and uncomp_len > 0:
+                chunk = zlib.compress(bytes(x["data"]), level=6) if x["dirty"] else x["raw_chunk"]
+            else:
+                chunk = bytes(x["data"])
+            blk += chunk
+            disk_len = len(chunk)
+            align_bits = struct.unpack_from("<I", x["e"], 0x10)[0] & 0xF0000000
+            struct.pack_into("<I", x["e"], 0x10, align_bits | uncomp_len)
+            struct.pack_into("<I", x["e"], 0x20, disk_len)
+            struct.pack_into("<I", x["e"], 0x30, new_do)
+
+        out = bytearray(self.raw[: self.offs[0]])
+        for i, x in enumerate(self.ents):
+            out[self.eoff + i * 0x50 : self.eoff + i * 0x50 + 0x50] = x["e"]
+        out += blk
+        while len(out) % 0x80:
+            out.append(0)
+        dbg = len(out)
+        struct.pack_into("<I", out, 0x0C, dbg)
+        for k in (1, 2, 3):
+            struct.pack_into("<I", out, 0x18 + 4 * k, dbg)
+        out += self.tail
+        return bytes(out)
+
+
+def _find_player_weapon_sets(game_dir: str) -> set:
+    """Read CHALLENGEINSTANCES.BNDL to identify all Player WeaponSet IDs (field 0xd0ed6077)."""
+    ci_path = os.path.join(game_dir, "update", "GAMELOGIC", "CHALLENGEINSTANCES.BNDL")
+    if not os.path.isfile(ci_path):
+        ci_path = os.path.join(game_dir, "GAMELOGIC", "CHALLENGEINSTANCES.BNDL")
+    if not os.path.isfile(ci_path):
+        return set()
+    b = Bnd2Bundle(open(ci_path, "rb").read())
+    ci_defs = {}
+    for x in b.ents:
+        if x["tid"] == 0x12:
+            d = x["data"]
+            h, _, off = struct.unpack_from("<III", d, 0)
+            o = off
+            fmap = {}
+            while o + 20 <= len(d):
+                fh, ft, _, fo, _ = struct.unpack_from("<5I", d, o)
+                if fh == 0 and ft == 0:
+                    break
+                fmap[fh] = fo
+                o += 20
+            if 0xD0ED6077 in fmap:
+                ci_defs[h] = fmap[0xD0ED6077]
+    player_ws = set()
+    for x in b.ents:
+        if x["tid"] != 0x13:
+            continue
+        blob = x["data"]
+        for off in range(0, len(blob) - 0x40, 8):
+            dh = struct.unpack_from("<I", blob, off + 0x18)[0]
+            if dh in ci_defs:
+                fo = ci_defs[dh]
+                if off + 0x30 + fo + 4 <= len(blob):
+                    v = struct.unpack_from("<I", blob, off + 0x30 + fo)[0]
+                    if v:
+                        player_ws.add(v)
+    # Also include Single Race custom weapon sets (2300100..2300104)
+    player_ws.update(range(2300100, 2300105))
+    return player_ws
+
+
+def patch_career_bundles(
+    game_dir: str,
+    unlock_all: bool,
+    bounty_mult: int,
+    nitrous_boost: bool,
+    weapon_charges: int,
+    weapon_cooldown: float,
+) -> None:
+    """
+    Build clean Ultimate ASI Loader overrides in update/GAMELOGIC/:
+      - update/GAMELOGIC/GAMEPLAY.BNDL : Unlock all cars/weapons/events (ID=222200),
+                                         Bounty multiplier (ID=204495 & ID=256883),
+                                         Super-Charged Nitrous (ID=256762).
+      - update/GAMELOGIC/WEAPONS.BNDL  : Boost Player weapon charges & cooldowns
+                                         across Career Mode + Single Race (preserves .sr_orig backup).
+    """
+    upd_gl = os.path.join(game_dir, "update", "GAMELOGIC")
+    os.makedirs(upd_gl, exist_ok=True)
+
+    # 1. Patch GAMEPLAY.BNDL -> update/GAMELOGIC/GAMEPLAY.BNDL
+    base_gp = os.path.join(game_dir, "GAMELOGIC", "GAMEPLAY.BNDL")
+    upd_gp = os.path.join(upd_gl, "GAMEPLAY.BNDL")
+    if os.path.isfile(base_gp):
+        gp = Bnd2Bundle(open(base_gp, "rb").read())
+        unlocked_cnt, bounty_actions, milestone_awards, nos_patched = 0, 0, 0, 0
+
+        for x in gp.ents:
+            if x["tid"] != 0x13 or len(x["data"]) < 0x30:
+                continue
+            _, dh, iid = struct.unpack_from("<QII", x["data"], 0x10)
+            blob = x["data"]
+
+            # ID=222200: Master Career Unlock Table (395 entries: all cars, hypercars, cop interceptors, Level 1-3 weapons, events)
+            if unlock_all and iid == 222200 and dh == 0x3F409A86:
+                ptr, cnt = struct.unpack_from("<QI", blob, 0x30)
+                for k in range(cnt):
+                    ep = struct.unpack_from("<Q", blob, ptr + k * 8)[0]
+                    req = struct.unpack_from("<I", blob, ep + 0x30 + 20)[0]
+                    # Lower every real Bounty unlock (5,000 .. 2,000,000) to 0; keep 10,000,000 Rank 21 cap sentinels intact
+                    if 0 < req <= 2_000_000:
+                        struct.pack_into("<I", blob, ep + 0x30 + 20, 0)
+                        unlocked_cnt += 1
+                x["dirty"] = True
+
+            # ID=204495: Live Action & Event Bounty Awards (113 entries: drifts, near misses, takedowns, wins, etc.)
+            elif bounty_mult > 1 and iid == 204495 and dh == 0x3F409A86:
+                ptr, cnt = struct.unpack_from("<QI", blob, 0x30)
+                for k in range(cnt):
+                    ep = struct.unpack_from("<Q", blob, ptr + k * 8)[0]
+                    val = struct.unpack_from("<I", blob, ep + 0x30 + 20)[0]
+                    if 0 < val <= 100_000:
+                        struct.pack_into("<I", blob, ep + 0x30 + 20, min(val * bounty_mult, 500_000))
+                        bounty_actions += 1
+                x["dirty"] = True
+
+            # ID=256883: Career Milestone Bonus Bounty Awards (25 entries x 4 tiers)
+            elif bounty_mult > 1 and iid == 256883 and dh == 0x3F409A86:
+                ptr, cnt = struct.unpack_from("<QI", blob, 0x30)
+                for k in range(cnt):
+                    ep = struct.unpack_from("<Q", blob, ptr + k * 8)[0]
+                    ap, ac = struct.unpack_from("<QI", blob, ep + 0x30)
+                    for j in range(ac):
+                        sub_p = struct.unpack_from("<Q", blob, ap + j * 8)[0]
+                        award = struct.unpack_from("<I", blob, sub_p + 0x30)[0]
+                        if 0 < award <= 100_000:
+                            struct.pack_into("<I", blob, sub_p + 0x30, min(award * (bounty_mult // 2 or 1), 500_000))
+                            milestone_awards += 1
+                x["dirty"] = True
+
+            # ID=256762: NitrousPower & Driving Nitrous Refill Rates (GID 411152)
+            elif nitrous_boost and iid == 256762 and dh == 0x6B07AF4B:
+                # NitrousPower sub-object at ptr field 0xab32d36a (@ +80 -> 0xc0)
+                np_ptr = struct.unpack_from("<Q", blob, 0x30 + 80)[0]
+                if np_ptr and np_ptr + 0x40 <= len(blob):
+                    p1 = struct.unpack_from("<f", blob, np_ptr + 0x30)[0]
+                    p2 = struct.unpack_from("<f", blob, np_ptr + 0x30 + 12)[0]
+                    struct.pack_into("<f", blob, np_ptr + 0x30, round(p1 * 1.45, 3))
+                    struct.pack_into("<f", blob, np_ptr + 0x30 + 12, round(p2 * 1.50, 3))
+                    nos_patched += 1
+                # Boost nitrous refill rates (0xd63cff99) on Drifting, NearMiss, HighSpeed, CatchingAir, Slipstreaming
+                for ptr_off, rate_off in ((24, 4), (40, 8), (104, 8), (112, 8), (32, 4), (8, 4), (96, 12)):
+                    sub_p = struct.unpack_from("<Q", blob, 0x30 + ptr_off)[0]
+                    if sub_p and sub_p + 0x30 + rate_off + 4 <= len(blob):
+                        cur = struct.unpack_from("<f", blob, sub_p + 0x30 + rate_off)[0]
+                        if 0.05 <= cur <= 50.0:
+                            struct.pack_into("<f", blob, sub_p + 0x30 + rate_off, round(cur * 2.5, 3))
+                            nos_patched += 1
+                x["dirty"] = True
+
+        with open(upd_gp, "wb") as f:
+            f.write(gp.build())
+        print(
+            f"[OK] Patched {upd_gp}: "
+            f"{unlocked_cnt} car/weapon/event unlocks set to 0 Bounty | "
+            f"{bounty_actions} action + {milestone_awards} milestone Bounty awards x{bounty_mult} | "
+            f"{nos_patched} Nitrous params boosted."
+        )
+
+    # 2. Patch update/GAMELOGIC/WEAPONS.BNDL (preserving .sr_orig backup!)
+    upd_wp = os.path.join(upd_gl, "WEAPONS.BNDL")
+    orig_wp_bak = upd_wp + ".sr_orig"
+    src_wp = upd_wp if os.path.isfile(upd_wp) else os.path.join(game_dir, "GAMELOGIC", "WEAPONS.BNDL")
+    if os.path.isfile(src_wp):
+        if not os.path.exists(orig_wp_bak):
+            shutil.copy2(src_wp, orig_wp_bak)
+        wp = Bnd2Bundle(open(orig_wp_bak, "rb").read())
+        player_ws = _find_player_weapon_sets(game_dir)
+        ws_patched, slots_patched = 0, 0
+        slot_offsets = (0, 8, 24, 32, 40, 48, 56, 72)
+
+        for x in wp.ents:
+            if x["tid"] != 0x13 or len(x["data"]) < 0x80:
+                continue
+            _, dh, iid = struct.unpack_from("<QII", x["data"], 0x10)
+            if dh != 0x82D52FAF:
+                continue
+            if player_ws and iid not in player_ws:
+                continue
+            blob = x["data"]
+            modified = False
+            for so in slot_offsets:
+                p = struct.unpack_from("<Q", blob, 0x30 + so)[0]
+                if p and p + 0x3C <= len(blob):
+                    charges = struct.unpack_from("<I", blob, p + 0x30)[0]
+                    if charges > 0:
+                        struct.pack_into("<I", blob, p + 0x30, weapon_charges)
+                        struct.pack_into("<f", blob, p + 0x38, weapon_cooldown)
+                        slots_patched += 1
+                        modified = True
+            if modified:
+                x["dirty"] = True
+                ws_patched += 1
+
+        with open(upd_wp, "wb") as f:
+            f.write(wp.build())
+        print(
+            f"[OK] Patched {upd_wp}: {ws_patched} Player WeaponSets ({slots_patched} weapon slots) "
+            f"-> {weapon_charges}x charges, {weapon_cooldown:.1f}s rapid cooldown."
+        )
+
+
+def restore_career_bundles(game_dir: str) -> None:
+    upd_gl = os.path.join(game_dir, "update", "GAMELOGIC")
+    upd_gp = os.path.join(upd_gl, "GAMEPLAY.BNDL")
+    if os.path.isfile(upd_gp):
+        os.remove(upd_gp)
+        print(f"[OK] Removed Career override {upd_gp} (restored stock progression & Bounty).")
+    upd_wp = os.path.join(upd_gl, "WEAPONS.BNDL")
+    orig_wp_bak = upd_wp + ".sr_orig"
+    if os.path.isfile(orig_wp_bak):
+        shutil.copy2(orig_wp_bak, upd_wp)
+        print(f"[OK] Restored stock/SingleRace {upd_wp} from .sr_orig backup.")
+
+
 def apply_gameplay(game_dir: str, preset: str) -> None:
     sr_ini = os.path.join(game_dir, "scripts", "NFSHPR_SingleRace.ini")
-    if not os.path.isfile(sr_ini):
-        print(f"[WARN] Single Race config not found at {sr_ini} — skipping gameplay tune.")
-        return
+    if os.path.isfile(sr_ini):
+        bak = sr_ini + ".bak"
+        if not os.path.exists(bak):
+            shutil.copy2(sr_ini, bak)
 
-    bak = sr_ini + ".bak"
-    if not os.path.exists(bak):
-        shutil.copy2(sr_ini, bak)
+        if preset == "stock":
+            shutil.copy2(bak, sr_ini)
+            print("[OK] Restored stock Single Race gameplay settings.")
+        else:
+            text = open(bak, "r", errors="ignore").read()
+            if preset == "arcade-plus":
+                text = update_ini_kv(text, "Mode", "Custom")
+                text = update_ini_kv(text, "PlayerToughness", "5")
+                for k in ("RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo", "CopSpikeStrip", "CopEMP", "RoadBlock", "Helicopter"):
+                    text = update_ini_kv(text, k, "5")
+                text = update_ini_kv(text, "Level", "3")
+            elif preset == "godmode":
+                text = update_ini_kv(text, "Mode", "Custom")
+                text = update_ini_kv(text, "PlayerToughness", "12")
+                for k in ("RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo", "CopSpikeStrip", "CopEMP", "RoadBlock", "Helicopter"):
+                    text = update_ini_kv(text, k, "9")
+                text = update_ini_kv(text, "Level", "3")
+            elif preset == "classic":
+                text = update_ini_kv(text, "Mode", "Classic")
+                text = update_ini_kv(text, "PlayerToughness", "3")
+            with open(sr_ini, "w") as f:
+                f.write(text)
+            print(f"[OK] Single Race preset '{preset}' applied to {sr_ini}.")
 
-    if preset == "stock":
-        shutil.copy2(bak, sr_ini)
-        print("[OK] Restored stock Single Race gameplay settings.")
-        return
-
-    text = open(bak, "r", errors="ignore").read()
-    if preset == "arcade-plus":
-        text = update_ini_kv(text, "Mode", "Custom")
-        text = update_ini_kv(text, "PlayerToughness", "5")
-        for k in ("RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo", "CopSpikeStrip", "CopEMP", "RoadBlock", "Helicopter"):
-            text = update_ini_kv(text, k, "5")
-        text = update_ini_kv(text, "Level", "3")
+    if preset in ("stock", "classic"):
+        restore_career_bundles(game_dir)
+    elif preset == "arcade-plus":
+        patch_career_bundles(
+            game_dir, unlock_all=True, bounty_mult=10, nitrous_boost=True, weapon_charges=5, weapon_cooldown=8.0
+        )
     elif preset == "godmode":
-        text = update_ini_kv(text, "Mode", "Custom")
-        text = update_ini_kv(text, "PlayerToughness", "12")
-        for k in ("RacerSpikeStrip", "RacerEMP", "Jammer", "Turbo", "CopSpikeStrip", "CopEMP", "RoadBlock", "Helicopter"):
-            text = update_ini_kv(text, k, "9")
-        text = update_ini_kv(text, "Level", "3")
-    elif preset == "classic":
-        text = update_ini_kv(text, "Mode", "Classic")
-        text = update_ini_kv(text, "PlayerToughness", "3")
-
-    with open(sr_ini, "w") as f:
-        f.write(text)
-    print(f"[OK] Gameplay preset '{preset}' applied to {sr_ini}.")
+        patch_career_bundles(
+            game_dir, unlock_all=True, bounty_mult=50, nitrous_boost=True, weapon_charges=9, weapon_cooldown=4.0
+        )
 
 
 def inspect_status(game_dir: str, prefix: str) -> None:
@@ -416,6 +690,15 @@ def inspect_status(game_dir: str, prefix: str) -> None:
         mb = re.search(r"MotionBlur=(\d+)", c)
         mode_str = "Fullscreen" if (dm and dm.group(1) == "0") else "Windowed"
         print(f"  Display & Clarity  : {w.group(1) if w else '?'}x{h.group(1) if h else '?'} {mode_str} | Ultra Cars & Textures | MotionBlur={'ON' if (mb and mb.group(1)=='1') else 'OFF'}")
+
+    upd_gp = os.path.join(game_dir, "update", "GAMELOGIC", "GAMEPLAY.BNDL")
+    upd_wp_bak = os.path.join(game_dir, "update", "GAMELOGIC", "WEAPONS.BNDL.sr_orig")
+    if os.path.isfile(upd_gp):
+        print("  Career God-Mode    : ACTIVE (All Cars/Weapons/Events Unlocked | 50x Bounty | Super Nitrous | 9x Rapid Weapons)")
+    elif os.path.isfile(upd_wp_bak):
+        print("  Career God-Mode    : Weapons Patched Only")
+    else:
+        print("  Career God-Mode    : STOCK")
 
 
 def main() -> None:

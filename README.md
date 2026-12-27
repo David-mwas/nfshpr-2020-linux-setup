@@ -55,11 +55,12 @@ Both games maintain **completely isolated Wine prefixes, Wine runner versions, D
      - `fhd-ultra` — Fullscreen **`1920×1080`** Max Ultra (`ShadowMapLevel=4`, `ReflectionLOD=3`, `AO=4`, `AA=3`, Motion Blur OFF).
      - `iris-900` — Fullscreen `1600×900` Ultra Cars/Textures, locked 60 FPS.
      - `iris-720` — Fullscreen `1280×720` max frame rate.
-   - **Gameplay Presets** (pairs with [NFSHPR-Single-Race](https://github.com/HungryManticore/NFSHPR-Single-Race), which unlocks all **132 cars** immediately under `SINGLE RACE` on the Main Menu with `F5` race/weather/weapon settings):
-     - `arcade-plus` — Durable car (`PlayerToughness=5`), 5 charges of Level-3 weapons.
-     - `godmode` — Juggernaut tank durability (`PlayerToughness=12`), 9 charges of all Level-3 weapons.
-     - `classic` — Classic NFS3 / Hot Pursuit 2 rules.
-     - `stock` — Restore vanilla Single Race settings.
+   - **Career + Single-Race God-Mode, Bounty & Car Unlocker (`nfshpr-tuner --gameplay godmode`)**:
+     - Builds clean, non-destructive `bnd2` overrides in `update/GAMELOGIC/GAMEPLAY.BNDL` and `update/GAMELOGIC/WEAPONS.BNDL` (loaded automatically by Ultimate ASI Loader's `OverloadFromFolder=update` without modifying base game files; reversible anytime with `--gameplay stock`):
+     - **`godmode`** *(GOATS Edition)* — **Unlocks all 162 Career cars, Hypercars, SCPD Interceptors, Level-3 Weapons & events** (`0` Bounty requirement), boosts **89 action & 100 milestone Bounty awards by `50×`** (rains Bounty straight into your genuine save), boosts **Nitrous power (`1.45×`) & refill rate (`2.5×`)**, upgrades **82 Player WeaponSets (370 slots)** to **`9×` charges with `4.0s` rapid reload**, and sets Single Race `PlayerToughness=12` + `Level=3`.
+     - **`arcade-plus`** — Unlocks all cars/events, `10×` Bounty boost, boosted Nitrous, `5×` weapon charges (`8.0s` cooldown), `PlayerToughness=5`.
+     - **`classic`** / **`stock`** — Removes `update/GAMELOGIC/GAMEPLAY.BNDL` and restores original `WEAPONS.BNDL` & `NFSHPR_SingleRace.ini` from `.sr_orig`/`.bak` backups.
+     - Pairs seamlessly with [NFSHPR-Single-Race](https://github.com/HungryManticore/NFSHPR-Single-Race) (all **132 cars** selectable immediately under `SINGLE RACE` on the Main Menu, `F5` live menu).
 
 ---
 
