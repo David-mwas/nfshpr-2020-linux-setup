@@ -33,7 +33,7 @@ fi
 # 2. Apply graphics & DXVK preset when requested from Desktop right-click menu
 if [[ -x "$TUNER" && "$MODE" != "current" ]]; then
     case "$MODE" in
-        iris-sharp|iris-60|iris-battery|fhd-ultra)
+        fhd-1080|fhd-ultra|iris-900|iris-720|iris-sharp|iris-60|iris-battery)
             python3 "$TUNER" --game-dir "$GAME_DIR" --prefix "$PREFIX" --graphics "$MODE" >/dev/null
             ;;
     esac

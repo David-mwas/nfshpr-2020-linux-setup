@@ -229,7 +229,7 @@ ln -sf "$REPO_DIR/mods/nfshpr_tuner.py" "$HOME/.local/bin/nfshpr-tuner"
 
 python3 "$REPO_DIR/mods/nfshpr_tuner.py" \
     --game-dir "$GAME_DIR" --prefix "$PREFIX" \
-    --skip-intros --controls dual --graphics iris-sharp --gameplay arcade-plus --inspect
+    --skip-intros --controls arrows --graphics fhd-1080 --gameplay arcade-plus --inspect
 
 ICON_DST="$HOME/.local/share/icons/hicolor/256x256/apps/nfs-hot-pursuit-remastered.png"
 if [[ -f "$REPO_DIR/assets/nfs-hot-pursuit-remastered.png" ]]; then
@@ -241,7 +241,7 @@ cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Need for Speed: Hot Pursuit Remastered
-Comment=Need for Speed: Hot Pursuit Remastered (2020) — Dual-Drive + Intro Skip + Presets
+Comment=Need for Speed: Hot Pursuit Remastered (2020) — 1080p + Native Arrow Controls + Intro Skip
 Exec=$HOME/.local/bin/nfshpr-launch current
 Path=$GAME_DIR
 Icon=$ICON_DST
@@ -249,23 +249,23 @@ Terminal=false
 Categories=Game;
 StartupNotify=true
 StartupWMClass=nfs11remastered.exe
-Actions=IrisSharp;Iris60;IrisBattery;FHDUltra;
+Actions=FHD1080;FHDUltra;Iris900;Iris720;
 
-[Desktop Action IrisSharp]
-Name=Play — Iris Xe Sharp 900p (Recommended)
-Exec=$HOME/.local/bin/nfshpr-launch iris-sharp
-
-[Desktop Action Iris60]
-Name=Play — Iris Xe Locked 60 FPS (720p)
-Exec=$HOME/.local/bin/nfshpr-launch iris-60
-
-[Desktop Action IrisBattery]
-Name=Play — Iris Xe Cool & Quiet (720p 45 FPS)
-Exec=$HOME/.local/bin/nfshpr-launch iris-battery
+[Desktop Action FHD1080]
+Name=Play — Full HD 1080p Crisp Balanced (Recommended)
+Exec=$HOME/.local/bin/nfshpr-launch fhd-1080
 
 [Desktop Action FHDUltra]
-Name=Play — Full HD 1080p High
+Name=Play — Full HD 1080p Max Ultra
 Exec=$HOME/.local/bin/nfshpr-launch fhd-ultra
+
+[Desktop Action Iris900]
+Name=Play — Iris Xe Sharp 900p (60 FPS)
+Exec=$HOME/.local/bin/nfshpr-launch iris-900
+
+[Desktop Action Iris720]
+Name=Play — Iris Xe Max FPS 720p
+Exec=$HOME/.local/bin/nfshpr-launch iris-720
 EOF
 chmod +x "$DESKTOP_FILE"
 

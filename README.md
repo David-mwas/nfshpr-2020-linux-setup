@@ -39,22 +39,22 @@ Both games maintain **completely isolated Wine prefixes, Wine runner versions, D
    - Installs **`NFSHPR_DualDrive.asi`** (built natively on Linux from `mods/dualdrive.c` with zero cross-compiler needed) and symlinks **`nfshpr-launch`** & **`nfshpr-tuner`** into `~/.local/bin/`.
    - Registers **Need for Speed: Hot Pursuit Remastered** in Lutris and installs a rounded 256×256 PNG icon + GNOME Desktop & App Menu `.desktop` shortcut.
 
-2. **Simultaneous Arrow-Key + WASD Driving (`mods/NFSHPR_DualDrive.asi`)**
-   - Hooks DirectInput8 (`GetDeviceState` / `GetDeviceData`) and `GetAsyncKeyState` cleanly so **both Arrow Keys (`Up`/`Down`/`Left`/`Right`) AND `W`/`S`/`A`/`D` drive your car simultaneously**.
-   - Automatically moves the 4 pursuit weapons from Arrow Keys to **`1` / `2` / `3` / `4`** (`1` = Turbo / Helicopter, `2` = Spike Strip, `3` = EMP / Jammer, `4` = Roadblock) so steering with Arrow Keys never fires weapons by accident.
-   - Configurable anytime via `scripts/NFSHPR_DualDrive.ini` or `nfshpr-tuner --controls dual|wasd`.
+2. **Native Arrow-Key Driving Without Camera-Spin Bug (`nfshpr-tuner --controls arrows`)**
+   - Writes an authentic `Version=1` `Save/Default/controls.NFS11Save` binding **`Up`/`Down`/`Left`/`Right` Arrow Keys** natively to **Accelerate / Brake / Steer Left / Steer Right** and menu/map navigation.
+   - Moves **`ROTATECAMERA*`** off the Arrow Keys onto **`Numpad 8/2/4/6`** (fixing the in-game rebind bug where steering with Left/Right simultaneously spins the camera!), fixes **`HANDBRAKE = Space`**, **`NITROUS = Left Shift`**, **`WEAPONS = W / A / S / D`**, **`Change Camera = V`**, and **`Look Back = B`**.
+   - Optional `NFSHPR_DualDrive.asi` (`--controls dual`) or stock WASD (`--controls wasd`) also supported.
 
 3. **Instant Boot Logo, Story & Tutorial Skipper (`nfshpr-tuner --skip-intros`)**
    - Moves all 93 unskippable boot logos, attract trailers, Seacrest County story intros, career briefings, and weapon tutorial `.BIK` videos safely into `UI/MOVIES_BACKUP/` and replaces them with a spec-compliant **1-frame (0.033s) pure-black silent `KB2j` Bink2 video**.
    - Preserves the 3 live Title Screen & Car Select background loops (`1254891.BIK`, `1254933.BIK`, `1254885.BIK`).
    - Restore everything anytime in one command: `nfshpr-tuner --restore-intros`.
 
-4. **Graphics, FPS & Gameplay Tuner (`nfshpr-tuner`)**
+4. **1080p Graphics, FPS & Gameplay Tuner (`nfshpr-tuner`)**
    - **Graphics Presets** (also available from right-clicking the Desktop icon):
-     - `iris-sharp` *(Recommended)* — Fullscreen `1600×900`, High Car LOD, Anisotropic Filtering, **Motion Blur OFF**, **Depth-of-Field OFF**, 60 FPS cap.
-     - `iris-60` — Fullscreen `1280×720` locked 60 FPS max speed.
-     - `iris-battery` — Fullscreen `1280×720` locked 45 FPS cool & quiet laptop mode.
-     - `fhd-ultra` — Fullscreen `1920×1080` High/Ultra with Motion Blur OFF.
+     - `fhd-1080` *(Default)* — Fullscreen **`1920×1080`**, Ultra Car Models (`VehicleLOD=3`), Ultra Textures (`TextureQuality=3`, 16x Anisotropic `TextureFilterQuality=5`), Medium-High Shadows, **Motion Blur OFF**, **Depth-of-Field OFF**, 60 FPS cap.
+     - `fhd-ultra` — Fullscreen **`1920×1080`** Max Ultra (`ShadowMapLevel=4`, `ReflectionLOD=3`, `AO=4`, `AA=3`, Motion Blur OFF).
+     - `iris-900` — Fullscreen `1600×900` Ultra Cars/Textures, locked 60 FPS.
+     - `iris-720` — Fullscreen `1280×720` max frame rate.
    - **Gameplay Presets** (pairs with [NFSHPR-Single-Race](https://github.com/HungryManticore/NFSHPR-Single-Race), which unlocks all **132 cars** immediately under `SINGLE RACE` on the Main Menu with `F5` race/weather/weapon settings):
      - `arcade-plus` — Durable car (`PlayerToughness=5`), 5 charges of Level-3 weapons.
      - `godmode` — Juggernaut tank durability (`PlayerToughness=12`), 9 charges of all Level-3 weapons.
@@ -73,8 +73,8 @@ sudo apt update && sudo apt install -y curl xz-utils cabextract vulkan-tools gam
 chmod +x setup_linux.sh
 ./setup_linux.sh "/path/to/Need for Speed Hot Pursuit Remastered"
 
-# 3. Apply recommended tweaks (Skip Intros + Arrow/WASD Dual Drive + Sharp 900p)
-nfshpr-tuner --skip-intros --controls dual --graphics iris-sharp --gameplay arcade-plus
+# 3. Apply recommended tweaks (Skip Intros + Native Arrow Keys + Full HD 1080p)
+nfshpr-tuner --skip-intros --controls arrows --graphics fhd-1080 --gameplay arcade-plus
 
 # 4. Launch from Desktop Icon, App Menu, Lutris, or terminal:
 nfshpr-launch
