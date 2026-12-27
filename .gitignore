@@ -1,0 +1,10 @@
+# Never commit game binaries, Wine prefixes, caches, or personal saves
+*.exe
+*.dll
+*.BNDL
+*.BIN
+*.dxvk-cache
+*.log
+*.tar.gz
+.DS_Store
+__pycache__/

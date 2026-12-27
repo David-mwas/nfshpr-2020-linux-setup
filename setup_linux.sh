@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Need for Speed: Hot Pursuit Remastered (2020) — One-Command Linux Installer
+# ==============================================================================
+# Built for Ubuntu 24.04 LTS (Wine 9.0+ / DXVK v2.6.2 / GameMode / Lutris).
+# Designed to coexist cleanly alongside NFS Most Wanted (2005) — uses an
+# isolated 64-bit Wine prefix, separate Lutris slug, separate save backups,
+# and its own GNOME/Ubuntu Desktop + App Menu icon.
+#
+# Usage:
+#   ./setup_linux.sh "/path/to/Need for Speed Hot Pursuit Remastered"
+# ==============================================================================
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEFAULT_GAME_DIR="$HOME/Downloads/Need-for-Speed-Hot-Pursuit-Remastered/Need for Speed Hot Pursuit Remastered"
+GAME_DIR="${1:-$DEFAULT_GAME_DIR}"
+GAME_EXE="$GAME_DIR/NFS11Remastered.exe"
+PREFIX="${NFSHPR_PREFIX:-$HOME/Games/Prefixes/nfs-hot-pursuit-remastered}"
+WINE_BIN="${WINE_BIN:-/usr/bin/wine}"
+WINESERVER_BIN="${WINESERVER_BIN:-/usr/bin/wineserver}"
+DXVK_VERSION="${DXVK_VERSION:-v2.6.2}"
+LUTRIS_SLUG="nfs-hot-pursuit-remastered"
+
+echo "======================================================================"
+echo "  NFS: Hot Pursuit Remastered (2020) — Linux Setup"
+echo "======================================================================"
+
+if [[ ! -f "$GAME_EXE" ]]; then
+    echo "[ERROR] NFS11Remastered.exe not found in: $GAME_DIR"
+    echo "Usage: $0 \"/path/to/Need for Speed Hot Pursuit Remastered\""
+    exit 1
+fi
+
+# 1. Verify required tools
+for cmd in "$WINE_BIN" vulkaninfo python3; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "[ERROR] Missing required command: $cmd"
+        echo "Install with: sudo apt install wine64 vulkan-tools gamemode lutris"
+        exit 1
+    fi
+done
+
+echo "[1/5] Initializing isolated 64-bit Wine prefix at: $PREFIX"
+mkdir -p "$PREFIX"
+WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+    "$WINE_BIN" wineboot --init
+WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
+
+# 2. Install bundled VC++ 2015 x64 redistributable (if present)
+VCREDIST="$GAME_DIR/__Installer/vc2015/vc_redist.x64.exe"
+if [[ -f "$VCREDIST" ]]; then
+    echo "[2/5] Installing Visual C++ 2015 x64 redistributable..."
+    WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" "$VCREDIST" /install /quiet /norestart || true
+    WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
+else
+    echo "[2/5] Skipping VC++ redistributable (not found at $VCREDIST)"
+fi
+
+# 3. Install DXVK into the 64-bit prefix
+DXVK_DIR="$HOME/.local/share/lutris/runtime/dxvk/$DXVK_VERSION"
+if [[ -d "$DXVK_DIR/x64" ]]; then
+    echo "[3/5] Installing DXVK $DXVK_VERSION into prefix..."
+    cp -f "$DXVK_DIR/x64/"*.dll "$PREFIX/drive_c/windows/system32/"
+    if [[ -d "$DXVK_DIR/x32" ]]; then
+        cp -f "$DXVK_DIR/x32/"*.dll "$PREFIX/drive_c/windows/syswow64/"
+    fi
+    for dll in d3d11 dxgi d3d10core d3d9 d3d8; do
+        WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" reg add \
+            'HKEY_CURRENT_USER\Software\Wine\DllOverrides' /v "$dll" /d "native" /f >/dev/null
+    done
+    WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
+else
+    echo "[3/5] Warning: Lutris DXVK $DXVK_VERSION not found at $DXVK_DIR."
+    echo "      Open Lutris once to download DXVK or install DXVK manually into $PREFIX."
+fi
+
+cp -f "$REPO_DIR/configs/dxvk-iris-xe.conf" "$PREFIX/dxvk.conf"
+
+# 4. Register game in Lutris (coexists cleanly with existing Lutris games like NFSMW)
+echo "[4/5] Configuring Lutris entry ($LUTRIS_SLUG)..."
+mkdir -p "$HOME/.config/lutris/games"
+cat > "$HOME/.config/lutris/games/$LUTRIS_SLUG.yml" <<EOF
+game:
+  arch: win64
+  exe: $GAME_EXE
+  prefix: $PREFIX
+  working_dir: $GAME_DIR
+system:
+  env:
+    DXVK_CONFIG_FILE: $PREFIX/dxvk.conf
+    DXVK_STATE_CACHE_PATH: $PREFIX
+    MESA_SHADER_CACHE_MAX_SIZE: 2G
+    WINEESYNC: '1'
+    WINEFSYNC: '1'
+  gamemode: true
+  locale: ''
+wine:
+  dxvk: true
+  dxvk_version: $DXVK_VERSION
+  esync: true
+  fsync: true
+  overrides:
+    d3d10core: n
+    d3d11: n
+    d3d9: n
+    dxgi: n
+  version: system
+EOF
+
+if [[ -f "$HOME/.local/share/lutris/pga.db" ]]; then
+    python3 - "$GAME_DIR" "$LUTRIS_SLUG" <<'PYEOF'
+import sqlite3, os, sys, time
+game_dir, slug = sys.argv[1], sys.argv[2]
+db_path = os.path.expanduser("~/.local/share/lutris/pga.db")
+conn = sqlite3.connect(db_path)
+cur = conn.cursor()
+existing = cur.execute("SELECT id FROM games WHERE slug = ?", (slug,)).fetchone()
+if not existing:
+    cur.execute(
+        """INSERT INTO games (
+            name, sortname, slug, platform, runner, directory,
+            installed, installed_at, year, configpath,
+            has_custom_banner, has_custom_icon, has_custom_coverart_big,
+            playtime, hidden
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "Need for Speed: Hot Pursuit Remastered",
+            "Need for Speed: Hot Pursuit Remastered",
+            slug, "Windows", "wine", game_dir,
+            1, int(time.time()), 2020, slug,
+            0, 0, 0, 0.0, 0,
+        ),
+    )
+    conn.commit()
+    print("Registered in Lutris DB.")
+else:
+    print(f"Already registered in Lutris DB (id={existing[0]}).")
+PYEOF
+fi
+
+# 5. Install launcher script, 256x256 icon, and Desktop + App Menu .desktop entries
+echo "[5/5] Installing launcher, icon, and Desktop shortcut..."
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
+install -m 755 "$REPO_DIR/scripts/nfshpr-launch" "$HOME/.local/bin/nfshpr-launch"
+
+ICON_DST="$HOME/.local/share/icons/hicolor/256x256/apps/nfs-hot-pursuit-remastered.png"
+if [[ -f "$REPO_DIR/assets/nfs-hot-pursuit-remastered.png" ]]; then
+    cp -f "$REPO_DIR/assets/nfs-hot-pursuit-remastered.png" "$ICON_DST"
+fi
+
+DESKTOP_FILE="$HOME/.local/share/applications/nfs-hot-pursuit-remastered.desktop"
+cat > "$DESKTOP_FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Need for Speed: Hot Pursuit Remastered
+Comment=Need for Speed: Hot Pursuit Remastered (2020) — Auto Save Backup + DXVK Presets
+Exec=$HOME/.local/bin/nfshpr-launch current
+Path=$GAME_DIR
+Icon=$ICON_DST
+Terminal=false
+Categories=Game;
+StartupNotify=true
+StartupWMClass=nfs11remastered.exe
+Actions=IrisBalanced;IrisPerf;HD900;FHD1080;
+
+[Desktop Action IrisBalanced]
+Name=Play — Iris Xe Balanced (60 FPS Cap)
+Exec=$HOME/.local/bin/nfshpr-launch iris-balanced
+
+[Desktop Action IrisPerf]
+Name=Play — Iris Xe Max Stability (45 FPS Cap)
+Exec=$HOME/.local/bin/nfshpr-launch iris-perf
+
+[Desktop Action HD900]
+Name=Play — Crisp 900p (60 FPS Cap)
+Exec=$HOME/.local/bin/nfshpr-launch hd900
+
+[Desktop Action FHD1080]
+Name=Play — Full HD 1080p (Uncapped)
+Exec=$HOME/.local/bin/nfshpr-launch fhd1080
+EOF
+chmod +x "$DESKTOP_FILE"
+
+if [[ -d "$HOME/Desktop" ]]; then
+    cp -f "$DESKTOP_FILE" "$HOME/Desktop/nfs-hot-pursuit-remastered.desktop"
+    chmod +x "$HOME/Desktop/nfs-hot-pursuit-remastered.desktop"
+    command -v gio >/dev/null 2>&1 && gio set "$HOME/Desktop/nfs-hot-pursuit-remastered.desktop" metadata::trusted true 2>/dev/null || true
+fi
+
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+
+echo ""
+echo "Setup complete! Launch from your Desktop, App Menu, Lutris, or run: nfshpr-launch"
