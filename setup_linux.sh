@@ -2,10 +2,10 @@
 # ==============================================================================
 # Need for Speed: Hot Pursuit Remastered (2020) — One-Command Linux Installer
 # ==============================================================================
-# Built for Ubuntu 24.04 LTS (Wine 9.0+ / DXVK v2.6.2 / GameMode / Lutris).
+# Built for Ubuntu 24.04 LTS (Wine 10.20 Staging-TKG + DXVK v2.6.2 + GameMode).
 # Designed to coexist cleanly alongside NFS Most Wanted (2005) — uses an
-# isolated 64-bit Wine prefix, separate Lutris slug, separate save backups,
-# and its own GNOME/Ubuntu Desktop + App Menu icon.
+# isolated 64-bit Wine prefix, dedicated Wine 10.20 runner, separate Lutris
+# slug, separate save backups, and its own GNOME Desktop + App Menu icon.
 #
 # Usage:
 #   ./setup_linux.sh "/path/to/Need for Speed Hot Pursuit Remastered"
@@ -17,8 +17,13 @@ DEFAULT_GAME_DIR="$HOME/Downloads/Need-for-Speed-Hot-Pursuit-Remastered/Need for
 GAME_DIR="${1:-$DEFAULT_GAME_DIR}"
 GAME_EXE="$GAME_DIR/NFS11Remastered.exe"
 PREFIX="${NFSHPR_PREFIX:-$HOME/Games/Prefixes/nfs-hot-pursuit-remastered}"
-WINE_BIN="${WINE_BIN:-/usr/bin/wine}"
-WINESERVER_BIN="${WINESERVER_BIN:-/usr/bin/wineserver}"
+
+WINE_RUNNER_NAME="wine-10.20-staging-tkg-amd64"
+WINE_RUNNER_URL="https://github.com/Kron4ek/Wine-Builds/releases/download/10.20/wine-10.20-staging-tkg-amd64.tar.xz"
+LUTRIS_WINE_DIR="$HOME/.local/share/lutris/runners/wine"
+WINE_BIN="$LUTRIS_WINE_DIR/$WINE_RUNNER_NAME/bin/wine"
+WINESERVER_BIN="$LUTRIS_WINE_DIR/$WINE_RUNNER_NAME/bin/wineserver"
+
 DXVK_VERSION="${DXVK_VERSION:-v2.6.2}"
 LUTRIS_SLUG="nfs-hot-pursuit-remastered"
 
@@ -32,53 +37,85 @@ if [[ ! -f "$GAME_EXE" ]]; then
     exit 1
 fi
 
-# 1. Verify required tools
-for cmd in "$WINE_BIN" vulkaninfo python3; do
+for cmd in curl tar vulkaninfo python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "[ERROR] Missing required command: $cmd"
-        echo "Install with: sudo apt install wine64 vulkan-tools gamemode lutris"
+        echo "Install with: sudo apt install curl xz-utils vulkan-tools gamemode lutris"
         exit 1
     fi
 done
 
-echo "[1/5] Initializing isolated 64-bit Wine prefix at: $PREFIX"
-mkdir -p "$PREFIX"
-WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
-    "$WINE_BIN" wineboot --init
-WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
-
-# 2. Install bundled VC++ 2015 x64 redistributable (if present)
-VCREDIST="$GAME_DIR/__Installer/vc2015/vc_redist.x64.exe"
-if [[ -f "$VCREDIST" ]]; then
-    echo "[2/5] Installing Visual C++ 2015 x64 redistributable..."
-    WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" "$VCREDIST" /install /quiet /norestart || true
-    WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
+# 1. Install Wine 10.20 Staging-TKG into Lutris Wine runners (required: Wine 8/9 lack
+#    modern syscall/VM patches and Wine 11 breaks ntdll loader_section compatibility)
+if [[ ! -x "$WINE_BIN" ]]; then
+    echo "[1/6] Downloading $WINE_RUNNER_NAME (~72 MB)..."
+    mkdir -p "$LUTRIS_WINE_DIR"
+    curl -L --fail --progress-bar "$WINE_RUNNER_URL" -o "/tmp/$WINE_RUNNER_NAME.tar.xz"
+    tar -xf "/tmp/$WINE_RUNNER_NAME.tar.xz" -C "$LUTRIS_WINE_DIR/"
+    rm -f "/tmp/$WINE_RUNNER_NAME.tar.xz"
 else
-    echo "[2/5] Skipping VC++ redistributable (not found at $VCREDIST)"
+    echo "[1/6] $WINE_RUNNER_NAME already installed."
 fi
 
-# 3. Install DXVK into the 64-bit prefix
+# 2. Initialize isolated 64-bit Wine prefix
+echo "[2/6] Initializing isolated 64-bit Wine prefix at: $PREFIX"
+mkdir -p "$PREFIX"
+WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+    "$WINE_BIN" wineboot -u
+WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
+
+# 3. Install bundled VC++ 2015 x64 + native d3dcompiler_42.dll
+VCREDIST="$GAME_DIR/__Installer/vc2015/vc_redist.x64.exe"
+if [[ -f "$VCREDIST" ]]; then
+    echo "[3/6] Installing Visual C++ 2015 x64 redistributable & DirectX compiler..."
+    WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" "$VCREDIST" /install /quiet /norestart || true
+    WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
+fi
+
+DX42_CAB="$GAME_DIR/__Installer/directx/AUG2009_D3DCOMPILER_42_X64.CAB"
+if [[ -f "$DX42_CAB" ]]; then
+    if command -v cabextract >/dev/null 2>&1; then
+        cabextract -q -F "D3DCompiler_42.dll" -d /tmp/nfshpr-dx42 "$DX42_CAB"
+        cp -f /tmp/nfshpr-dx42/D3DCompiler_42.dll "$PREFIX/drive_c/windows/system32/d3dcompiler_42.dll"
+        rm -rf /tmp/nfshpr-dx42
+    elif [[ -x "$HOME/.local/share/lutris/runtime/p7zip/7z" ]]; then
+        "$HOME/.local/share/lutris/runtime/p7zip/7z" e -y -o/tmp/nfshpr-dx42 "$DX42_CAB" D3DCompiler_42.dll >/dev/null
+        cp -f /tmp/nfshpr-dx42/D3DCompiler_42.dll "$PREFIX/drive_c/windows/system32/d3dcompiler_42.dll"
+        rm -rf /tmp/nfshpr-dx42
+    fi
+fi
+
+# 4. Install DXVK into the 64-bit prefix
 DXVK_DIR="$HOME/.local/share/lutris/runtime/dxvk/$DXVK_VERSION"
 if [[ -d "$DXVK_DIR/x64" ]]; then
-    echo "[3/5] Installing DXVK $DXVK_VERSION into prefix..."
-    cp -f "$DXVK_DIR/x64/"*.dll "$PREFIX/drive_c/windows/system32/"
+    echo "[4/6] Installing DXVK $DXVK_VERSION into prefix..."
+    for dll_path in "$DXVK_DIR/x64/"*.dll; do
+        dst="$PREFIX/drive_c/windows/system32/$(basename "$dll_path")"
+        [[ "$dll_path" -ef "$dst" ]] || cp -f "$dll_path" "$dst"
+    done
     if [[ -d "$DXVK_DIR/x32" ]]; then
-        cp -f "$DXVK_DIR/x32/"*.dll "$PREFIX/drive_c/windows/syswow64/"
+        for dll_path in "$DXVK_DIR/x32/"*.dll; do
+            dst="$PREFIX/drive_c/windows/syswow64/$(basename "$dll_path")"
+            [[ "$dll_path" -ef "$dst" ]] || cp -f "$dll_path" "$dst"
+        done
     fi
     for dll in d3d11 dxgi d3d10core d3d9 d3d8; do
         WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" reg add \
             'HKEY_CURRENT_USER\Software\Wine\DllOverrides' /v "$dll" /d "native" /f >/dev/null
     done
+    for dll in d3dcompiler_42 voices38 anadius64 dbdata; do
+        WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" reg add \
+            'HKEY_CURRENT_USER\Software\Wine\DllOverrides' /v "$dll" /d "native,builtin" /f >/dev/null
+    done
     WINEPREFIX="$PREFIX" "$WINESERVER_BIN" -w
 else
-    echo "[3/5] Warning: Lutris DXVK $DXVK_VERSION not found at $DXVK_DIR."
-    echo "      Open Lutris once to download DXVK or install DXVK manually into $PREFIX."
+    echo "[4/6] Warning: Lutris DXVK $DXVK_VERSION not found at $DXVK_DIR."
 fi
 
 cp -f "$REPO_DIR/configs/dxvk-iris-xe.conf" "$PREFIX/dxvk.conf"
 
-# 4. Register game in Lutris (coexists cleanly with existing Lutris games like NFSMW)
-echo "[4/5] Configuring Lutris entry ($LUTRIS_SLUG)..."
+# 5. Register game in Lutris (coexists cleanly with existing Lutris games like NFSMW)
+echo "[5/6] Configuring Lutris entry ($LUTRIS_SLUG)..."
 mkdir -p "$HOME/.config/lutris/games"
 cat > "$HOME/.config/lutris/games/$LUTRIS_SLUG.yml" <<EOF
 game:
@@ -101,11 +138,15 @@ wine:
   esync: true
   fsync: true
   overrides:
+    anadius64: n,b
     d3d10core: n
     d3d11: n
     d3d9: n
+    d3dcompiler_42: n,b
+    dbdata: n,b
     dxgi: n
-  version: system
+    voices38: n,b
+  version: $WINE_RUNNER_NAME
 EOF
 
 if [[ -f "$HOME/.local/share/lutris/pga.db" ]]; then
@@ -139,10 +180,11 @@ else:
 PYEOF
 fi
 
-# 5. Install launcher script, 256x256 icon, and Desktop + App Menu .desktop entries
-echo "[5/5] Installing launcher, icon, and Desktop shortcut..."
+# 6. Install launcher script, 256x256 icon, and Desktop + App Menu .desktop entries
+echo "[6/6] Installing launcher, icon, and Desktop shortcut..."
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
-install -m 755 "$REPO_DIR/scripts/nfshpr-launch" "$HOME/.local/bin/nfshpr-launch"
+chmod +x "$REPO_DIR/scripts/nfshpr-launch"
+ln -sf "$REPO_DIR/scripts/nfshpr-launch" "$HOME/.local/bin/nfshpr-launch"
 
 ICON_DST="$HOME/.local/share/icons/hicolor/256x256/apps/nfs-hot-pursuit-remastered.png"
 if [[ -f "$REPO_DIR/assets/nfs-hot-pursuit-remastered.png" ]]; then
@@ -165,11 +207,11 @@ StartupWMClass=nfs11remastered.exe
 Actions=IrisBalanced;IrisPerf;HD900;FHD1080;
 
 [Desktop Action IrisBalanced]
-Name=Play — Iris Xe Balanced (60 FPS Cap)
+Name=Play — Iris Xe Balanced 720p (60 FPS Cap)
 Exec=$HOME/.local/bin/nfshpr-launch iris-balanced
 
 [Desktop Action IrisPerf]
-Name=Play — Iris Xe Max Stability (45 FPS Cap)
+Name=Play — Iris Xe Max Stability 720p (45 FPS Cap)
 Exec=$HOME/.local/bin/nfshpr-launch iris-perf
 
 [Desktop Action HD900]
@@ -177,7 +219,7 @@ Name=Play — Crisp 900p (60 FPS Cap)
 Exec=$HOME/.local/bin/nfshpr-launch hd900
 
 [Desktop Action FHD1080]
-Name=Play — Full HD 1080p (Uncapped)
+Name=Play — Full HD 1080p
 Exec=$HOME/.local/bin/nfshpr-launch fhd1080
 EOF
 chmod +x "$DESKTOP_FILE"
