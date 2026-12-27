@@ -103,7 +103,7 @@ if [[ -d "$DXVK_DIR/x64" ]]; then
         WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" reg add \
             'HKEY_CURRENT_USER\Software\Wine\DllOverrides' /v "$dll" /d "native" /f >/dev/null
     done
-    for dll in d3dcompiler_42 voices38 anadius64 dbdata; do
+    for dll in d3dcompiler_42 dinput8 voices38 anadius64 dbdata; do
         WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE_BIN" reg add \
             'HKEY_CURRENT_USER\Software\Wine\DllOverrides' /v "$dll" /d "native,builtin" /f >/dev/null
     done
@@ -144,6 +144,7 @@ wine:
     d3d9: n
     d3dcompiler_42: n,b
     dbdata: n,b
+    dinput8: n,b
     dxgi: n
     voices38: n,b
   version: $WINE_RUNNER_NAME
@@ -180,11 +181,15 @@ else:
 PYEOF
 fi
 
-# 6. Install launcher script, 256x256 icon, and Desktop + App Menu .desktop entries
-echo "[6/6] Installing launcher, icon, and Desktop shortcut..."
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
-chmod +x "$REPO_DIR/scripts/nfshpr-launch"
+# 6. Install DualDrive ASI, launcher, tuner, 256x256 icon, and Desktop + App Menu .desktop entries
+echo "[6/6] Installing DualDrive ASI, launcher, tuner, icon, and Desktop shortcut..."
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps" "$GAME_DIR/scripts"
+if [[ -f "$REPO_DIR/mods/NFSHPR_DualDrive.asi" ]]; then
+    cp -f "$REPO_DIR/mods/NFSHPR_DualDrive.asi" "$GAME_DIR/scripts/"
+fi
+chmod +x "$REPO_DIR/scripts/nfshpr-launch" "$REPO_DIR/mods/nfshpr_tuner.py"
 ln -sf "$REPO_DIR/scripts/nfshpr-launch" "$HOME/.local/bin/nfshpr-launch"
+ln -sf "$REPO_DIR/mods/nfshpr_tuner.py" "$HOME/.local/bin/nfshpr-tuner"
 
 ICON_DST="$HOME/.local/share/icons/hicolor/256x256/apps/nfs-hot-pursuit-remastered.png"
 if [[ -f "$REPO_DIR/assets/nfs-hot-pursuit-remastered.png" ]]; then
@@ -196,7 +201,7 @@ cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Need for Speed: Hot Pursuit Remastered
-Comment=Need for Speed: Hot Pursuit Remastered (2020) — Auto Save Backup + DXVK Presets
+Comment=Need for Speed: Hot Pursuit Remastered (2020) — Dual-Drive + Intro Skip + Presets
 Exec=$HOME/.local/bin/nfshpr-launch current
 Path=$GAME_DIR
 Icon=$ICON_DST
@@ -204,23 +209,23 @@ Terminal=false
 Categories=Game;
 StartupNotify=true
 StartupWMClass=nfs11remastered.exe
-Actions=IrisBalanced;IrisPerf;HD900;FHD1080;
+Actions=IrisSharp;Iris60;IrisBattery;FHDUltra;
 
-[Desktop Action IrisBalanced]
-Name=Play — Iris Xe Balanced 720p (60 FPS Cap)
-Exec=$HOME/.local/bin/nfshpr-launch iris-balanced
+[Desktop Action IrisSharp]
+Name=Play — Iris Xe Sharp 900p (Recommended)
+Exec=$HOME/.local/bin/nfshpr-launch iris-sharp
 
-[Desktop Action IrisPerf]
-Name=Play — Iris Xe Max Stability 720p (45 FPS Cap)
-Exec=$HOME/.local/bin/nfshpr-launch iris-perf
+[Desktop Action Iris60]
+Name=Play — Iris Xe Locked 60 FPS (720p)
+Exec=$HOME/.local/bin/nfshpr-launch iris-60
 
-[Desktop Action HD900]
-Name=Play — Crisp 900p (60 FPS Cap)
-Exec=$HOME/.local/bin/nfshpr-launch hd900
+[Desktop Action IrisBattery]
+Name=Play — Iris Xe Cool & Quiet (720p 45 FPS)
+Exec=$HOME/.local/bin/nfshpr-launch iris-battery
 
-[Desktop Action FHD1080]
-Name=Play — Full HD 1080p
-Exec=$HOME/.local/bin/nfshpr-launch fhd1080
+[Desktop Action FHDUltra]
+Name=Play — Full HD 1080p High
+Exec=$HOME/.local/bin/nfshpr-launch fhd-ultra
 EOF
 chmod +x "$DESKTOP_FILE"
 

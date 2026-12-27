@@ -9,7 +9,7 @@
 #   - Dedicated Lutris slug:       nfs-hot-pursuit-remastered
 #
 # Usage:
-#   nfshpr-launch [current|iris-balanced|iris-perf|hd900|fhd1080]
+#   nfshpr-launch [current|iris-sharp|iris-60|iris-battery|fhd-ultra]
 # ==============================================================================
 set -euo pipefail
 
@@ -19,8 +19,8 @@ GAME_EXE="$GAME_DIR/NFS11Remastered.exe"
 PREFIX="${NFSHPR_PREFIX:-$HOME/Games/Prefixes/nfs-hot-pursuit-remastered}"
 WINE_BIN="$HOME/.local/share/lutris/runners/wine/wine-10.20-staging-tkg-amd64/bin/wine"
 SAVE_ROOT="$PREFIX/drive_c/users/$USER/Documents/Criterion Games/Need for Speed(TM) Hot Pursuit Remastered"
-CFG_FILE="$SAVE_ROOT/config.NFS11Save"
 BACKUP_ROOT="$HOME/.local/share/nfshpr-backups"
+TUNER="$HOME/.local/bin/nfshpr-tuner"
 
 # 1. Snapshot save profiles before launch (keep last 10)
 if [[ -d "$SAVE_ROOT" ]]; then
@@ -30,101 +30,36 @@ if [[ -d "$SAVE_ROOT" ]]; then
     ls -1t "$BACKUP_ROOT"/saves-*.tar.gz 2>/dev/null | tail -n +11 | xargs -r rm -f
 fi
 
-# Helper to update resolution & quality in config.NFS11Save
-apply_game_cfg() {
-    local width="$1" height="$2" shadows="$3" aa="$4" ao="$5" refl="$6"
-    mkdir -p "$SAVE_ROOT"
-    cat > "$CFG_FILE" <<EOF
-[Display]
-DisplayMode=0
-VSync=1
-FitToVertical=true
-Width=$width
-Height=$height
-MaxFrameRate=1
-HUDPosition=0
-Brightness=14
-[Hardware]
-AdapterNumber=0
-[Graphics]
-ShadowMapLevel=$shadows
-Preset=-1
-TextureQuality=1
-TextureFilterQuality=1
-EnvironmentLOD=1
-VehicleLOD=1
-ReflectionLOD=$refl
-AmbientOcclusion=$ao
-AntiAliasing=$aa
-Bloom=1
-MotionBlur=0
-DepthOfField=0
-ScreenShake=1
-LensFlare=1
-[Sound]
-SpeakerSetup=0
-HighQualFilters=1
-EOF
-}
-
-# 2. Apply optional graphics/performance preset via DXVK + config.NFS11Save
-DXVK_CONF="$PREFIX/dxvk.conf"
-case "$MODE" in
-    iris-balanced)
-        cat > "$DXVK_CONF" <<'EOF'
-# Intel Iris Xe — Balanced 720p (60 FPS cap)
-dxgi.maxFrameRate = 60
-d3d11.maxFeatureLevel = 11_0
-EOF
-        apply_game_cfg 1280 720 1 0 0 0
-        ;;
-    iris-perf)
-        cat > "$DXVK_CONF" <<'EOF'
-# Intel Iris Xe — Max Stability 720p (45 FPS lock, lower GPU thermal load)
-dxgi.maxFrameRate = 45
-d3d11.maxFeatureLevel = 11_0
-d3d11.maxFrameLatency = 2
-EOF
-        apply_game_cfg 1280 720 0 0 0 0
-        ;;
-    hd900)
-        cat > "$DXVK_CONF" <<'EOF'
-# Crisp 900p — 60 FPS cap
-dxgi.maxFrameRate = 60
-EOF
-        apply_game_cfg 1600 900 1 1 0 1
-        ;;
-    fhd1080)
-        cat > "$DXVK_CONF" <<'EOF'
-# Full HD 1080p — High quality
-dxgi.maxFrameRate = 60
-EOF
-        apply_game_cfg 1920 1080 2 1 1 1
-        ;;
-    current|*)
-        if [[ ! -f "$CFG_FILE" ]]; then
-            apply_game_cfg 1280 720 1 0 0 0
-        fi
-        ;;
-esac
+# 2. Apply graphics & DXVK preset when requested from Desktop right-click menu
+if [[ -x "$TUNER" && "$MODE" != "current" ]]; then
+    case "$MODE" in
+        iris-sharp|iris-60|iris-battery|fhd-ultra)
+            python3 "$TUNER" --game-dir "$GAME_DIR" --prefix "$PREFIX" --graphics "$MODE" >/dev/null
+            ;;
+    esac
+fi
 
 export WINEPREFIX="$PREFIX"
 export WINEARCH=win64
 export WINEFSYNC=1
 export WINEESYNC=1
-export DXVK_CONFIG_FILE="$DXVK_CONF"
+export DXVK_CONFIG_FILE="$PREFIX/dxvk.conf"
 export DXVK_STATE_CACHE_PATH="$PREFIX"
 export MESA_SHADER_CACHE_MAX_SIZE="2G"
 export WINEDEBUG="${WINEDEBUG:--all}"
-export WINEDLLOVERRIDES="d3d11=n;dxgi=n;d3d10core=n;d3d9=n;d3dcompiler_42=n,b;voices38=n,b;anadius64=n,b;dbdata=n,b"
+export WINEDLLOVERRIDES="dinput8=n,b;d3d11=n;dxgi=n;d3d10core=n;d3d9=n;d3dcompiler_42=n,b;voices38=n,b;anadius64=n,b;dbdata=n,b"
 
 cd "$GAME_DIR"
 
+# Exclude CPU core 0 (prevents Hot Pursuit Remastered Intel core-0 microstutter/crashes)
+MAX_CPU=$(( $(nproc) - 1 ))
+CPU_MASK="1-${MAX_CPU}"
+
 run_game() {
     if command -v gamemoderun >/dev/null 2>&1 && [[ -f /usr/lib/x86_64-linux-gnu/libgamemodeauto.so.0 ]]; then
-        LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" gamemoderun "$WINE_BIN" "$GAME_EXE"
+        LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" gamemoderun taskset -c "$CPU_MASK" "$WINE_BIN" "$GAME_EXE"
     else
-        "$WINE_BIN" "$GAME_EXE"
+        taskset -c "$CPU_MASK" "$WINE_BIN" "$GAME_EXE"
     fi
 }
 
